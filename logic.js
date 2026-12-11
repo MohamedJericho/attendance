@@ -12,8 +12,12 @@
     breakMinutes: 30,
     graceMinutes: 0,
     overtimeEnabled: true,
-    deductions: false,
-    weekStart: 6
+    deductions: true,
+    weekStart: 6,
+    currency: 'ج.م',
+    rounding: 'nearest',
+    chargeAbsence: false,
+    restDay: 5
   };
 
   var AR_MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
@@ -82,7 +86,15 @@
   }
 
   function newState() {
-    return { version: 1, createdAt: Date.now(), settings: Object.assign({}, DEFAULT_SETTINGS), workers: [], entries: {} };
+    return {
+      version: 1,
+      createdAt: Date.now(),
+      settings: Object.assign({}, DEFAULT_SETTINGS),
+      workers: [],
+      entries: {},
+      categories: [],
+      deductions: []
+    };
   }
 
   function normalizeState(raw) {
@@ -90,10 +102,18 @@
     var workers = Array.isArray(s.workers) ? s.workers.filter(function (w) {
       return w && w.id && w.name;
     }).map(function (w) {
+      var periods = Array.isArray(w.categoryPeriods) ? w.categoryPeriods.filter(function (p) {
+        return p && p.categoryId && p.from;
+      }).map(function (p) {
+        return { categoryId: String(p.categoryId), from: String(p.from).slice(0, 10) };
+      }).sort(function (a, b) { return a.from < b.from ? -1 : 1; }) : [];
+      if (!periods.length && w.categoryId) periods.push({ categoryId: String(w.categoryId), from: '1970-01-01' });
       return {
         id: String(w.id),
         name: String(w.name).slice(0, 80),
         job: w.job ? String(w.job).slice(0, 60) : '',
+        categoryId: w.categoryId ? String(w.categoryId) : (periods.length ? periods[periods.length - 1].categoryId : ''),
+        categoryPeriods: periods,
         archived: !!w.archived,
         createdAt: w.createdAt || Date.now()
       };
@@ -122,12 +142,35 @@
     if (s.settings && s.settings.graceMinutes === undefined && s.settings.lateGraceMinutes !== undefined) {
       settings.graceMinutes = s.settings.lateGraceMinutes;
     }
+    var categories = Array.isArray(s.categories) ? s.categories.filter(function (c) {
+      return c && c.id && c.name;
+    }).map(function (c) {
+      return {
+        id: String(c.id),
+        name: String(c.name).slice(0, 40),
+        dailyRate: isFinite(Number(c.dailyRate)) ? Math.max(0, round2(Number(c.dailyRate))) : 0
+      };
+    }) : [];
+    var deductions = Array.isArray(s.deductions) ? s.deductions.filter(function (d) {
+      return d && d.workerId && d.dateKey && isFinite(Number(d.amount));
+    }).map(function (d) {
+      return {
+        id: d.id || uid('d'),
+        workerId: String(d.workerId),
+        amount: round2(Number(d.amount)),
+        reason: d.reason ? String(d.reason).slice(0, 120) : '',
+        dateKey: String(d.dateKey).slice(0, 10),
+        createdAt: d.createdAt || Date.now()
+      };
+    }) : [];
     return {
       version: 1,
       createdAt: s.createdAt || Date.now(),
       settings: settings,
       workers: workers,
-      entries: entries
+      entries: entries,
+      categories: categories,
+      deductions: deductions
     };
   }
 
@@ -142,17 +185,26 @@
     return null;
   }
 
-  function addWorker(state, name, job) {
+  function addWorker(state, name, job, categoryId) {
     var clean = String(name || '').trim();
     if (!clean) return { ok: false, error: 'اكتب اسم العامل' };
     var dup = state.workers.some(function (w) { return !w.archived && w.name.trim() === clean; });
     if (dup) return { ok: false, error: 'فيه عامل بنفس الاسم' };
-    var w = { id: uid('w'), name: clean.slice(0, 80), job: String(job || '').trim().slice(0, 60), archived: false, createdAt: Date.now() };
+    var cat = categoryId ? String(categoryId) : '';
+    var w = {
+      id: uid('w'),
+      name: clean.slice(0, 80),
+      job: String(job || '').trim().slice(0, 60),
+      categoryId: cat,
+      categoryPeriods: cat ? [{ categoryId: cat, from: '1970-01-01' }] : [],
+      archived: false,
+      createdAt: Date.now()
+    };
     state.workers.push(w);
     return { ok: true, worker: w };
   }
 
-  function updateWorker(state, id, name, job) {
+  function updateWorker(state, id, name, job, categoryId, categoryFrom) {
     var w = findWorker(state, id);
     if (!w) return { ok: false, error: 'العامل مش موجود' };
     var clean = String(name || '').trim();
@@ -161,6 +213,10 @@
     if (dup) return { ok: false, error: 'فيه عامل بنفس الاسم' };
     w.name = clean.slice(0, 80);
     w.job = String(job || '').trim().slice(0, 60);
+    if (categoryId !== undefined && categoryId !== null) {
+      var cat = String(categoryId);
+      if (cat !== w.categoryId) setWorkerCategory(state, id, cat, categoryFrom || dateKey(new Date()));
+    }
     return { ok: true, worker: w };
   }
 
@@ -544,6 +600,209 @@
     return merged;
   }
 
+  /* ---------- الفئات واليوميات ---------- */
+  function findCategory(state, id) {
+    var list = state.categories || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+
+  function addCategory(state, name, dailyRate) {
+    var clean = String(name || '').trim();
+    if (!clean) return { ok: false, error: 'اكتب اسم الفئة' };
+    var rate = Number(dailyRate);
+    if (!isFinite(rate) || rate < 0) return { ok: false, error: 'اليومية لازم تكون رقم' };
+    state.categories = state.categories || [];
+    var c = { id: uid('c'), name: clean.slice(0, 40), dailyRate: round2(rate) };
+    state.categories.push(c);
+    return { ok: true, category: c };
+  }
+
+  function updateCategory(state, id, name, dailyRate) {
+    var c = findCategory(state, id);
+    if (!c) return { ok: false, error: 'الفئة مش موجودة' };
+    var clean = String(name || '').trim();
+    if (!clean) return { ok: false, error: 'اكتب اسم الفئة' };
+    var rate = Number(dailyRate);
+    if (!isFinite(rate) || rate < 0) return { ok: false, error: 'اليومية لازم تكون رقم' };
+    c.name = clean.slice(0, 40);
+    c.dailyRate = round2(rate);
+    return { ok: true, category: c };
+  }
+
+  function removeCategory(state, id) {
+    var used = (state.workers || []).some(function (w) {
+      if (w.categoryId === id) return true;
+      return (w.categoryPeriods || []).some(function (p) { return p.categoryId === id; });
+    });
+    if (used) return { ok: false, error: 'الفئة دي مربوطة بعمال، غيّر فئتهم الأول' };
+    state.categories = (state.categories || []).filter(function (c) { return c.id !== id; });
+    return { ok: true };
+  }
+
+  function setWorkerCategory(state, workerId, categoryId, fromKey) {
+    var w = findWorker(state, workerId);
+    if (!w) return { ok: false, error: 'العامل مش موجود' };
+    var from = fromKey || dateKey(new Date());
+    w.categoryId = String(categoryId || '');
+    w.categoryPeriods = (w.categoryPeriods || []).filter(function (p) { return p.from < from; });
+    if (categoryId) w.categoryPeriods.push({ categoryId: String(categoryId), from: from });
+    w.categoryPeriods.sort(function (a, b) { return a.from < b.from ? -1 : 1; });
+    return { ok: true, worker: w };
+  }
+
+  function categoryForDay(state, worker, dk) {
+    if (!worker) return null;
+    var periods = worker.categoryPeriods || [];
+    var chosen = null;
+    for (var i = 0; i < periods.length; i++) {
+      if (periods[i].from <= dk) chosen = periods[i];
+    }
+    var id = chosen ? chosen.categoryId : worker.categoryId;
+    return id ? findCategory(state, id) : null;
+  }
+
+  function rateForDay(state, worker, dk) {
+    var c = categoryForDay(state, worker, dk);
+    return c ? (Number(c.dailyRate) || 0) : 0;
+  }
+
+  /* ---------- الخصومات ---------- */
+  function addDeduction(state, workerId, amount, reason, dk) {
+    var w = findWorker(state, workerId);
+    if (!w) return { ok: false, error: 'العامل مش موجود' };
+    var amt = Number(amount);
+    if (!isFinite(amt) || amt <= 0) return { ok: false, error: 'اكتب مبلغ صحيح' };
+    var d = {
+      id: uid('d'),
+      workerId: workerId,
+      amount: round2(amt),
+      reason: String(reason || '').trim().slice(0, 120),
+      dateKey: String(dk || dateKey(new Date())).slice(0, 10),
+      createdAt: Date.now()
+    };
+    state.deductions = state.deductions || [];
+    state.deductions.push(d);
+    return { ok: true, deduction: d };
+  }
+
+  function removeDeduction(state, id) {
+    state.deductions = (state.deductions || []).filter(function (d) { return d.id !== id; });
+    return { ok: true };
+  }
+
+  function deductionsForMonth(state, workerId, month) {
+    return (state.deductions || []).filter(function (d) {
+      return d.workerId === workerId && monthKeyOf(d.dateKey) === month;
+    }).sort(function (a, b) { return a.dateKey < b.dateKey ? -1 : 1; });
+  }
+
+  /* ---------- الأجور ---------- */
+  function money(state, v) {
+    var n = Number(v) || 0;
+    return (state.settings.rounding === 'exact') ? round2(n) : Math.round(n);
+  }
+
+  function moneyFmt(state, v) {
+    var n = money(state, v);
+    var cur = state.settings.currency || 'ج.م';
+    return (state.settings.rounding === 'exact' ? n.toFixed(2) : String(n)) + ' ' + cur;
+  }
+
+  function absentDaysInMonth(state, worker, month, rows, nowTs) {
+    var now = nowTs || Date.now();
+    var p = month.split('-').map(Number);
+    var lastDay = new Date(p[0], p[1], 0).getDate();
+    var start = month + '-01';
+    var created = dateKey(new Date(worker.createdAt || 0));
+    if (created > start) start = created;
+    var end = month + '-' + pad2(lastDay);
+    var todayKey = dateKey(new Date(now));
+    if (todayKey < end) end = todayKey;
+    var have = {};
+    rows.forEach(function (r) { have[r.dateKey] = true; });
+    var d = parseDateKey(start);
+    var out = 0;
+    var guard = 0;
+    while (dateKey(d) <= end && guard < 40) {
+      var dk = dateKey(d);
+      if (d.getDay() !== Number(state.settings.restDay) && !have[dk]) out++;
+      d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+      guard++;
+    }
+    return out;
+  }
+
+  function wageSummary(state, month, nowTs) {
+    var now = nowTs || Date.now();
+    var data = monthSummary(state, month, now);
+    var cur = state.settings.currency || 'ج.م';
+    var list = [];
+    data.workers.forEach(function (w) {
+      var worker = findWorker(state, w.workerId);
+      if (!worker) return;
+      var base = 0, otPay = 0, earlyDed = 0, otHours = 0, regHours = 0, rate = 0;
+      w.rows.forEach(function (r) {
+        var dayRate = rateForDay(state, worker, r.dateKey);
+        var hourly = dayRate / 8;
+        base += dayRate;
+        earlyDed += r.deduction * hourly;
+        otHours += r.overtime;
+        otPay += r.overtime * hourly;
+        regHours += r.regular;
+        rate = dayRate;
+      });
+      var cat = categoryForDay(state, worker, dateKey(new Date(now))) || findCategory(state, worker.categoryId);
+      var manualList = deductionsForMonth(state, w.workerId, month);
+      var manual = 0;
+      manualList.forEach(function (d) { manual += d.amount; });
+      var absentDays = state.settings.chargeAbsence ? absentDaysInMonth(state, worker, month, w.rows, now) : 0;
+      var basePay = money(state, base);
+      var otPayR = money(state, otPay);
+      var earlyR = money(state, earlyDed);
+      var manualR = money(state, manual);
+      var absenceR = money(state, absentDays * rate);
+      var net = money(state, basePay + otPayR - earlyR - manualR - absenceR);
+      list.push({
+        workerId: w.workerId,
+        name: w.name,
+        archived: !!w.archived,
+        categoryName: cat ? cat.name : 'بدون فئة',
+        dailyRate: rate,
+        days: w.days,
+        regularHours: round2(regHours),
+        otHours: round2(otHours),
+        morningOt: w.morningOt,
+        eveningOt: w.eveningOt,
+        basePay: basePay,
+        otPay: otPayR,
+        earlyDeduction: earlyR,
+        manualDeductions: manualR,
+        manualList: manualList,
+        absentDays: absentDays,
+        absenceCharge: absenceR,
+        net: net,
+        currency: cur
+      });
+    });
+    var totals = { days: 0, regularHours: 0, otHours: 0, basePay: 0, otPay: 0, earlyDeduction: 0, manualDeductions: 0, absenceCharge: 0, net: 0 };
+    list.forEach(function (x) {
+      totals.days += x.days;
+      totals.regularHours += x.regularHours;
+      totals.otHours += x.otHours;
+      totals.basePay += x.basePay;
+      totals.otPay += x.otPay;
+      totals.earlyDeduction += x.earlyDeduction;
+      totals.manualDeductions += x.manualDeductions;
+      totals.absenceCharge += x.absenceCharge;
+      totals.net += x.net;
+    });
+    ['regularHours', 'otHours', 'basePay', 'otPay', 'earlyDeduction', 'manualDeductions', 'absenceCharge', 'net'].forEach(function (k) {
+      totals[k] = round2(totals[k]);
+    });
+    return { month: month, workers: list, totals: totals, currency: cur };
+  }
+
   return {
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     AR_MONTHS: AR_MONTHS,
@@ -562,6 +821,20 @@
     findWorker: findWorker,
     addWorker: addWorker,
     updateWorker: updateWorker,
+    findCategory: findCategory,
+    addCategory: addCategory,
+    updateCategory: updateCategory,
+    removeCategory: removeCategory,
+    setWorkerCategory: setWorkerCategory,
+    categoryForDay: categoryForDay,
+    rateForDay: rateForDay,
+    addDeduction: addDeduction,
+    removeDeduction: removeDeduction,
+    deductionsForMonth: deductionsForMonth,
+    money: money,
+    moneyFmt: moneyFmt,
+    absentDaysInMonth: absentDaysInMonth,
+    wageSummary: wageSummary,
     archiveWorker: archiveWorker,
     restoreWorker: restoreWorker,
     openEntry: openEntry,

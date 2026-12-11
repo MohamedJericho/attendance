@@ -203,6 +203,9 @@
 
   function viewMonthHtml(now) {
     var sum = L.monthSummary(state, viewMonth, now);
+    var wages = L.wageSummary(state, viewMonth, now);
+    var wageById = {};
+    wages.workers.forEach(function (x) { wageById[x.workerId] = x; });
     var html = '<div class="monthbar">' +
       '<button class="iconbtn" type="button" data-act="month-prev" aria-label="الشهر السابق">‹</button>' +
       '<div class="mname">' + L.monthLabel(viewMonth) + '</div>' +
@@ -216,6 +219,18 @@
       '<div class="metric"><b>' + fmtHours(sum.totals.deductionHours) + '</b> ساعة خصم</div>' +
       '<div class="metric"><b>' + sum.totals.lateDays + '</b> يوم تأخير</div>' +
       '</div></div>';
+    html += '<div class="card"><div class="card-title">أجور الشهر</div>' +
+      '<div class="metrics">' +
+      '<div class="metric"><b>' + L.moneyFmt(state, wages.totals.net) + '</b> صافي الإجمالي</div>' +
+      '<div class="metric"><b>' + L.moneyFmt(state, wages.totals.basePay) + '</b> أساسي</div>' +
+      '<div class="metric"><b>' + L.moneyFmt(state, wages.totals.otPay) + '</b> إضافي</div>' +
+      '<div class="metric"><b>' + L.moneyFmt(state, wages.totals.earlyDeduction + wages.totals.manualDeductions + wages.totals.absenceCharge) + '</b> خصومات</div>' +
+      '</div>' +
+      ((state.categories || []).some(function (c) { return !(Number(c.dailyRate) > 0); })
+        ? '<p class="muted small" style="margin-top:8px">فيه فئة يوميتها صفر، الأجور هتطلع صفر لحد ما تحددها من الإعدادات.</p>'
+        : '') +
+      '</div>';
+
     if (!sum.workers.length) {
       html += '<div class="empty"><b>مفيش عمال</b>ضيف العمال الأول من تبويب العمال.</div>';
       return html;
@@ -226,6 +241,7 @@
         '<div class="wname">' + esc(w.name) + (w.archived ? ' <span class="pill absent">متشال</span>' : '') + '</div>' +
         '<div class="metrics">' +
         '<div class="metric"><b>' + w.days + '</b> يوم</div>' +
+        (wageById[w.workerId] ? '<div class="metric"><b>' + L.moneyFmt(state, wageById[w.workerId].net) + '</b> صافي</div>' : '') +
         '<div class="metric"><b>' + fmtHours(w.hours) + '</b> ساعة</div>' +
         '<div class="metric"><b>' + fmtHours(w.overtime) + '</b> إضافي' +
         (w.overtime > 0 ? ' <span class="small">(صباحي ' + fmtHours(w.morningOt) + ' · مسائي ' + fmtHours(w.eveningOt) + ')</span>' : '') + '</div>' +
@@ -286,8 +302,6 @@
       '<input id="set-grace" type="number" min="0" max="120" step="5" inputmode="numeric" data-set="graceMinutes" value="' + esc(s.graceMinutes) + '"></div>' +
       '<div class="field"><div><label for="set-ot">حساب الساعات الإضافية</label><div class="hint">' + (s.overtimeEnabled ? 'شغال' : 'مقفول') + '</div></div>' +
       '<label class="switch"><input id="set-ot" type="checkbox" data-set="overtimeEnabled"' + (s.overtimeEnabled ? ' checked' : '') + '><span></span></label></div>' +
-      '<div class="field"><div><label for="set-ded">خصومات</label><div class="hint">مقفولة في النسخة دي</div></div>' +
-      '<label class="switch"><input id="set-ded" type="checkbox" data-set="deductions"' + (s.deductions ? ' checked' : '') + ' disabled><span></span></label></div>' +
       '<p class="muted small" style="margin-top:8px">اليوم الكامل = <b>' + fmtHours(L.fullDayHours(s)) + ' ساعة معتمدة</b> · ' +
       (s.shiftStart || '08:00') + ' لحد ' + (s.shiftEnd || '16:30') + ' ناقص ' + (Number(s.breakMinutes) || 0) +
       ' دقيقة استراحة. الساعات بتتقرب لنص ساعة لتحت، والإضافي بعد اليوم الكامل.</p>' +
@@ -299,6 +313,36 @@
       [['6', 'السبت'], ['0', 'الأحد'], ['1', 'الإتنين'], ['5', 'الجمعة']].map(function (o) {
         return '<option value="' + o[0] + '"' + (String(s.weekStart) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
       }).join('') + '</select></div></div>';
+
+    html += '<div class="card"><div class="card-title">الفئات واليوميات</div>' +
+      '<p class="muted small" style="margin-bottom:10px">كل عامل بياخد يومية فئته. ساعة الإضافي = اليومية ÷ 8.</p>' +
+      ((state.categories || []).length ? (state.categories || []).map(function (c) {
+        var used = state.workers.filter(function (w) { return w.categoryId === c.id; }).length;
+        return '<div class="field"><div><b>' + esc(c.name) + '</b><div class="hint">' + fmtHours(c.dailyRate) + ' ' + esc(s.currency || 'ج.م') +
+          ' في اليوم · ساعة الإضافي ' + fmtHours(c.dailyRate / 8) + ' · ' + used + ' عامل</div></div>' +
+          '<div class="row-actions"><button class="tapbtn ghost" type="button" data-act="edit-category" data-id="' + esc(c.id) + '">تعديل</button>' +
+          '<button class="tapbtn ghost" type="button" data-act="delete-category" data-id="' + esc(c.id) + '">حذف</button></div></div>';
+      }).join('') : '<p class="muted small">مفيش فئات لسه. ضيف فئة بيوميتها عشان الحسابات تشتغل.</p>') +
+      '<button class="bigbtn secondary" type="button" data-act="add-category" style="margin-top:10px">+ إضافة فئة</button>' +
+      '</div>';
+
+    html += '<div class="card"><div class="card-title">حساب الأجور</div>' +
+      '<div class="field"><div><label for="set-cur">العملة</label><div class="hint">بتظهر في الشاشات وفي ملف Excel</div></div>' +
+      '<input id="set-cur" type="text" data-set="currency" value="' + esc(s.currency || 'ج.م') + '" style="width:110px;text-align:center"></div>' +
+      '<div class="field"><div><label for="set-round">التقريب</label><div class="hint">في حساب الصافي</div></div>' +
+      '<select id="set-round" data-set="rounding">' +
+      [['nearest', 'لأقرب جنيه'], ['exact', 'بالقرش (دقيق)']].map(function (o) {
+        return '<option value="' + o[0] + '"' + ((s.rounding || 'nearest') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+      }).join('') + '</select></div>' +
+      '<div class="field"><div><label for="set-abs">خصم الغياب</label><div class="hint">' + (s.chargeAbsence ? 'بيتخصم يومية كاملة عن كل يوم غياب' : 'مقفول') + '</div></div>' +
+      '<label class="switch"><input id="set-abs" type="checkbox" data-set="chargeAbsence"' + (s.chargeAbsence ? ' checked' : '') + '><span></span></label></div>' +
+      '<div class="field"><div><label for="set-rest">يوم الراحة</label><div class="hint">اليوم اللي مش بيتحسب غياب</div></div>' +
+      '<select id="set-rest" data-set="restDay">' +
+      ['6', '0', '1', '2', '3', '4', '5'].map(function (d, i) {
+        var names = ['السبت', 'الأحد', 'الإتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة'];
+        return '<option value="' + d + '"' + (String(s.restDay) === d ? ' selected' : '') + '>' + names[i] + '</option>';
+      }).join('') + '</select></div>' +
+      '</div>';
 
     html += '<div class="card"><div class="card-title">التصدير والنسخ الاحتياطي</div>' +
       '<p class="muted small" style="margin-bottom:12px">التصدير بيفتح ملف Excel فيه ورقة لكل شهر وصف لكل يوم لكل عامل.</p>' +
@@ -415,6 +459,16 @@
       '<div style="height:12px"></div>' +
       '<label class="small muted" for="wf-job">الوظيفة (اختياري)</label>' +
       '<input id="wf-job" type="text" value="' + esc(isEdit ? (worker.job || '') : '') + '" placeholder="مثال: ميكانيكي" autocomplete="off">' +
+      '<div style="height:12px"></div>' +
+      '<label class="small muted" for="wf-cat">الفئة (اليومية)</label>' +
+      '<select id="wf-cat" style="width:100%">' +
+      '<option value="">بدون فئة</option>' +
+      (state.categories || []).map(function (c) {
+        var on = isEdit && worker.categoryId === c.id;
+        return '<option value="' + esc(c.id) + '"' + (on ? ' selected' : '') + '>' + esc(c.name) + ' · ' + fmtHours(c.dailyRate) + ' ' + esc(state.settings.currency || 'ج.م') + ' في اليوم</option>';
+      }).join('') +
+      '</select>' +
+      (isEdit ? '<div class="hint small muted" style="margin-top:6px">لو غيّرت الفئة، اليومية الجديدة بتبدأ من النهاردة.</div>' : '') +
       '</div>' +
       '<div class="modal-actions">' +
       '<button class="bigbtn" type="button" data-act="wf-save">' + (isEdit ? 'حفظ التعديل' : 'إضافة') + '</button>' +
@@ -429,7 +483,9 @@
       if (act !== 'wf-save') return;
       var name = node.querySelector('#wf-name').value;
       var job = node.querySelector('#wf-job').value;
-      var res = isEdit ? L.updateWorker(state, worker.id, name, job) : L.addWorker(state, name, job);
+      var catSel = node.querySelector('#wf-cat');
+      var categoryId = catSel ? catSel.value : '';
+      var res = isEdit ? L.updateWorker(state, worker.id, name, job, categoryId) : L.addWorker(state, name, job, categoryId);
       if (!res.ok) { toast(res.error); return; }
       save();
       closeModal();
@@ -499,6 +555,27 @@
       });
       html += '</div>';
     }
+    var wg = null;
+    L.wageSummary(state, viewMonth, Date.now()).workers.forEach(function (x) { if (x.workerId === id) wg = x; });
+    if (wg) {
+      html += '<div class="card"><div class="card-title">الأجر</div><div class="metrics">' +
+        '<div class="metric"><b>' + L.moneyFmt(state, wg.net) + '</b> الصافي</div>' +
+        '<div class="metric"><b>' + L.moneyFmt(state, wg.basePay) + '</b> أساسي</div>' +
+        '<div class="metric"><b>' + L.moneyFmt(state, wg.otPay) + '</b> إضافي ' + fmtHours(wg.otHours) + ' س</div>' +
+        '<div class="metric"><b>' + L.moneyFmt(state, wg.earlyDeduction) + '</b> خصم مشي بدري</div>' +
+        '<div class="metric"><b>' + L.moneyFmt(state, wg.manualDeductions) + '</b> خصومات يدوية</div>' +
+        (wg.absentDays ? '<div class="metric"><b>' + L.moneyFmt(state, wg.absenceCharge) + '</b> غياب ' + wg.absentDays + ' يوم</div>' : '') +
+        '</div><p class="muted small" style="margin-top:8px">' + esc(wg.categoryName) + ' · اليومية ' + fmtHours(wg.dailyRate) +
+        ' · ساعة الإضافي ' + fmtHours(wg.dailyRate / 8) + '</p></div>';
+      html += '<div class="card"><div class="card-title">خصومات يدوية</div>' +
+        (wg.manualList.length ? wg.manualList.map(function (d) {
+          return '<div class="field"><div><b>' + L.moneyFmt(state, d.amount) + '</b><div class="hint">' +
+            esc(d.reason || 'بدون سبب') + ' · ' + L.fmtDateShort(d.dateKey) + '</div></div>' +
+            '<button class="tapbtn ghost" type="button" data-act="remove-deduction" data-id="' + esc(d.id) + '">حذف</button></div>';
+        }).join('') : '<p class="muted small">مفيش خصومات في الشهر ده.</p>') +
+        '<button class="bigbtn secondary" type="button" data-act="add-deduction" data-id="' + esc(id) + '" style="margin-top:10px">+ إضافة خصم</button></div>';
+    }
+
     html += '<div class="modal-actions"><button class="bigbtn secondary" type="button" data-act="modal-bg">قفل</button></div>';
     openModal(html);
   }
@@ -555,6 +632,75 @@
   }
 
   /* ---------- أحداث ---------- */
+  function categoryForm(cat) {
+    var isEdit = !!cat;
+    var node = openModal(
+      '<h2>' + (isEdit ? 'تعديل فئة' : 'إضافة فئة') + '</h2>' +
+      '<div class="body">' +
+      '<label class="small muted" for="cf-name">اسم الفئة</label>' +
+      '<input id="cf-name" type="text" value="' + esc(isEdit ? cat.name : '') + '" placeholder="مثال: نجار" autocomplete="off">' +
+      '<div style="height:12px"></div>' +
+      '<label class="small muted" for="cf-rate">اليومية (' + esc(state.settings.currency || 'ج.م') + ')</label>' +
+      '<input id="cf-rate" type="number" min="0" step="10" inputmode="decimal" value="' + esc(isEdit ? cat.dailyRate : '') + '" placeholder="240">' +
+      '<p class="muted small" style="margin-top:8px">ساعة الإضافي = اليومية ÷ 8.</p>' +
+      '</div>' +
+      '<div class="modal-actions">' +
+      '<button class="bigbtn" type="button" data-act="cf-save">' + (isEdit ? 'حفظ' : 'إضافة') + '</button>' +
+      '<button class="bigbtn secondary" type="button" data-act="modal-bg">إلغاء</button>' +
+      '</div>'
+    );
+    node.addEventListener('click', function (ev) {
+      var b = ev.target.closest('[data-act]');
+      if (!b) return;
+      var act = b.getAttribute('data-act');
+      if (act === 'modal-bg') { closeModal(); return; }
+      if (act !== 'cf-save') return;
+      var name = node.querySelector('#cf-name').value;
+      var rate = node.querySelector('#cf-rate').value;
+      snapshot();
+      var res = isEdit ? L.updateCategory(state, cat.id, name, rate) : L.addCategory(state, name, rate);
+      if (!res.ok) { undoStack.pop(); updateUndoButton(); toast(res.error); return; }
+      save();
+      closeModal();
+      render();
+      toast('تم الحفظ', true);
+    });
+  }
+
+  function deductionForm(workerId) {
+    var w = L.findWorker(state, workerId);
+    var node = openModal(
+      '<h2>خصم على ' + esc(w ? w.name : '') + '</h2>' +
+      '<div class="body">' +
+      '<label class="small muted" for="df-amount">المبلغ (' + esc(state.settings.currency || 'ج.م') + ')</label>' +
+      '<input id="df-amount" type="number" min="1" step="5" inputmode="decimal" placeholder="50">' +
+      '<div style="height:12px"></div>' +
+      '<label class="small muted" for="df-reason">السبب</label>' +
+      '<input id="df-reason" type="text" placeholder="مثال: غياب بدون إذن" autocomplete="off">' +
+      '</div>' +
+      '<div class="modal-actions">' +
+      '<button class="bigbtn" type="button" data-act="df-save">إضافة الخصم</button>' +
+      '<button class="bigbtn secondary" type="button" data-act="modal-bg">إلغاء</button>' +
+      '</div>'
+    );
+    node.addEventListener('click', function (ev) {
+      var b = ev.target.closest('[data-act]');
+      if (!b) return;
+      var act = b.getAttribute('data-act');
+      if (act === 'modal-bg') { closeModal(); return; }
+      if (act !== 'df-save') return;
+      var amount = node.querySelector('#df-amount').value;
+      var reason = node.querySelector('#df-reason').value;
+      snapshot();
+      var res = L.addDeduction(state, workerId, amount, reason);
+      if (!res.ok) { undoStack.pop(); updateUndoButton(); toast(res.error); return; }
+      save();
+      render();
+      workerMonthModal(workerId);
+      toast('تم إضافة خصم ' + L.moneyFmt(state, res.deduction.amount), true);
+    });
+  }
+
   document.addEventListener('click', function (ev) {
     var t = ev.target.closest('[data-act]');
     if (!t) return;
@@ -577,6 +723,36 @@
     if (act === 'month-prev') { viewMonth = L.shiftMonth(viewMonth, -1); render(); return; }
     if (act === 'month-next') { viewMonth = L.shiftMonth(viewMonth, 1); render(); return; }
     if (act === 'worker-month') { workerMonthModal(t.getAttribute('data-id')); return; }
+    if (act === 'add-category') { categoryForm(null); return; }
+    if (act === 'edit-category') { categoryForm(L.findCategory(state, t.getAttribute('data-id'))); return; }
+    if (act === 'delete-category') {
+      var cid = t.getAttribute('data-id');
+      var cat = L.findCategory(state, cid);
+      confirmModal({
+        title: 'حذف فئة ' + (cat ? cat.name : '') + '؟',
+        body: '<p>الفئة هتتشال من الإعدادات.</p>',
+        yes: 'احذف', no: 'رجوع', danger: true
+      }).then(function (yes) {
+        if (!yes) return;
+        snapshot();
+        var res = L.removeCategory(state, cid);
+        if (!res.ok) { undoStack.pop(); updateUndoButton(); toast(res.error); return; }
+        save(); render(); toast('تم حذف الفئة', true);
+      });
+      return;
+    }
+    if (act === 'add-deduction') { deductionForm(t.getAttribute('data-id')); return; }
+    if (act === 'remove-deduction') {
+      var did = t.getAttribute('data-id');
+      var ded = (state.deductions || []).filter(function (d) { return d.id === did; })[0];
+      snapshot();
+      L.removeDeduction(state, did);
+      save();
+      render();
+      if (ded) workerMonthModal(ded.workerId); else closeModal();
+      toast('تم حذف الخصم', true);
+      return;
+    }
     if (act === 'export-month') { exportMonth(viewMonth); return; }
     if (act === 'export-all') { exportAll(); return; }
     if (act === 'backup') { backup(); return; }
@@ -602,7 +778,7 @@
       var val;
       if (input.type === 'checkbox') val = input.checked;
       else if (input.type === 'number') val = Number(input.value);
-      else if (key === 'weekStart') val = Number(input.value);
+      if (key === 'weekStart' || key === 'restDay') val = Number(input.value);
       else val = input.value;
       if (key === 'breakMinutes') {
         if (!isFinite(val) || val < 0 || val > 240) val = 30;
@@ -620,7 +796,8 @@
       }
       save();
       if (key === 'overtimeEnabled' || key === 'weekStart' || key === 'deductions' ||
-          key === 'shiftStart' || key === 'shiftEnd' || key === 'breakMinutes') render();
+          key === 'shiftStart' || key === 'shiftEnd' || key === 'breakMinutes' ||
+          key === 'rounding' || key === 'chargeAbsence' || key === 'restDay') render();
       else toast('تم الحفظ');
       return;
     }
@@ -656,10 +833,13 @@
   /* ---------- بدء التشغيل ---------- */
   function demoState() {
     var st = L.newState();
-    L.addWorker(st, 'أحمد محمود', 'ميكانيكي');
-    L.addWorker(st, 'محمود سيد', 'كهربائي');
-    L.addWorker(st, 'سامح فؤاد', 'مساعد');
-    L.addWorker(st, 'كريم عادل', 'حداد');
+    var c1 = L.addCategory(st, 'فنيين', 300).category;
+    var c2 = L.addCategory(st, 'مساعدين', 220).category;
+    L.addWorker(st, 'أحمد محمود', 'ميكانيكي', c1.id);
+    L.addWorker(st, 'محمود سيد', 'كهربائي', c1.id);
+    L.addWorker(st, 'سامح فؤاد', 'مساعد', c2.id);
+    L.addWorker(st, 'كريم عادل', 'حداد', c1.id);
+    L.addDeduction(st, L.activeWorkers(st)[0].id, 50, 'غياب بدون إذن');
     var ids = L.activeWorkers(st).map(function (w) { return w.id; });
     var now = new Date();
     var t = function (d, h, mi) { return new Date(now.getFullYear(), now.getMonth(), d, h, mi).getTime(); };

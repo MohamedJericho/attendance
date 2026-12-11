@@ -1,5 +1,5 @@
 /* service worker: التطبيق يشتغل بدون نت */
-var CACHE = 'hodoor-v1';
+var CACHE = 'hodoor-v2';
 var ASSETS = [
   './',
   './index.html',
