@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>حضور وانصراف</title>
+<meta name="description" content="تسجيل حضور وانصراف العمال، حساب الساعات والإضافي، وتصدير الشهر إلى Excel.">
+<meta name="theme-color" content="#0d6b3f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="حضور">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-row">
+    <h1 id="screen-title">اليوم</h1>
+    <button id="undo-btn" class="undo-btn" type="button" hidden>تراجع</button>
+  </div>
+  <p id="screen-sub" class="screen-sub"></p>
+</header>
+
+<main id="view" class="view" aria-live="polite"></main>
+
+<nav class="tabs" role="tablist" aria-label="أقسام التطبيق">
+  <button class="tab is-active" type="button" data-view="today" role="tab" aria-selected="true">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2v3M17 2v3M3.5 9h17M5 5h14a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 19 21H5a1.5 1.5 0 0 1-1.5-1.5v-13A1.5 1.5 0 0 1 5 5z"/><path d="M8.5 14.5l2.2 2.2 4.6-4.6"/></svg>
+    <span>اليوم</span>
+  </button>
+  <button class="tab" type="button" data-view="month" role="tab" aria-selected="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+    <span>الشهر</span>
+  </button>
+  <button class="tab" type="button" data-view="workers" role="tab" aria-selected="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M17 11.2a3 3 0 1 0 0-6M18 20c0-2.6-.8-4.4-2.2-5.6 3.3-.6 6 1.8 6 5.6"/></svg>
+    <span>العمال</span>
+  </button>
+  <button class="tab" type="button" data-view="settings" role="tab" aria-selected="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1"/></svg>
+    <span>إعدادات</span>
+  </button>
+</nav>
+
+<div id="toast" class="toast" hidden>
+  <span id="toast-text"></span>
+  <button id="toast-undo" class="toast-undo" type="button" hidden>تراجع</button>
+</div>
+
+<div id="modal-root"></div>
+
+<script src="logic.js"></script>
+<script src="xlsx.js"></script>
+<script src="export.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
